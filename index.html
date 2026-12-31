@@ -116,10 +116,11 @@ li.ok .nome{color:var(--fraco);text-decoration:line-through;font-weight:400}li.o
 <section id="t-nota" hidden><div class="larg">
   <div id="entrada">
     <div class="passo">
-      <p>Fotografe só o <b>QR code</b> do fim do cupom. Os itens e preços vêm da Receita Estadual, sem digitar nada.</p>
+      <p>Aponte para o <b>QR code</b> do fim do cupom. Sem QR, envie a foto do cupom inteiro: se for comprido, até 6 fotos, de cima para baixo.</p>
       <button class="b" id="camera" hidden>Ler o QR code</button>
       <label class="b" id="l-foto">Fotografar o QR code<input id="foto" type="file" accept="image/*" capture="environment" hidden></label>
-      <label class="b2">Escolher foto ou PDF<input id="arquivo" type="file" accept="image/*,application/pdf" hidden></label>
+      <label class="b2">Escolher foto ou PDF<input id="arquivo" type="file" accept="image/*,application/pdf" multiple hidden></label>
+      <input id="cupom" type="file" accept="image/*" multiple hidden>
       <button class="b2" id="exemplo" style="margin-top:10px" hidden>Usar uma nota de exemplo</button>
     </div>
     <form id="colar" style="display:flex;gap:8px;margin-top:14px"><input id="link" autocomplete="off" placeholder="Ou cole o link ou a chave de acesso" aria-label="Link ou chave da nota"><button class="b" style="width:auto">Ler</button></form>
@@ -248,10 +249,10 @@ const ERROS = {
   SEFAZ_FORA: 'A página da Receita não respondeu. Tente mais tarde, ou abra o link da nota no navegador, copie todo o texto e cole aqui.',
   SEM_ITENS: 'A página da nota abriu sem itens. Se a compra foi agora, espere alguns minutos: o mercado pode ainda não ter enviado.',
   SEM_CHAVE: 'Isso não parece link nem chave de nota. A chave tem 44 números.',
-  OUTRO_ESTADO: 'Essa nota não é do Paraná. Use o link do QR code em vez da chave.',
+  OUTRO_ESTADO: 'Pela chave, só leio notas do Paraná. Para outros estados, leia o QR code ou fotografe o cupom.',
   LINK_ESTRANHO: 'Esse link não é de um site do governo (.gov.br).',
-  SEM_QR: 'Não achei o QR code na foto. Chegue mais perto, só com o QR no quadro e boa luz.',
-  GEMINI_FALHOU: 'A leitura da foto falhou. Fotografe só o QR code.',
+  SEM_QR: 'Não achei QR code nessa foto, e a leitura do cupom pela foto ainda não está ligada. Ela precisa de uma chave do Gemini, colada uma vez na planilha.',
+  GEMINI_FALHOU: 'O Gemini não conseguiu ler agora. Tente de novo em um minuto, com o cupom esticado e boa luz.',
 };
 const explicar = e => { const c = Object.keys(ERROS).find(k => String(e && e.message).includes(k)); return c ? ERROS[c] : 'Algo deu errado: ' + (e && e.message || e); };
 
@@ -559,13 +560,14 @@ function entrar(errado) {
 
 /* ----- nota ----- */
 const lendo = t => { $('lendo').hidden = !t; $('lendo').textContent = t || ''; };
-async function lerEntrada(ent) {
-  lendo('Buscando os itens na Receita');
+async function lerEntrada(ent, x) {
+  lendo(ent.imagens ? 'Lendo o cupom pela foto. Leva alguns segundos' : 'Lendo a nota');
   try {
     const n = await srv('lerNota', g.k, ent);
     lendo('');
+    if (x) { g.lendo = g.lendo.filter(y => y !== x); if (!n.repetida && String(x.chave).replace(/\D/g, '').length === 44) n.chave = String(x.chave).replace(/\D/g, ''); guardar(); desenharFila(); }
     if (n.repetida) return brinde(`Essa nota já está guardada: ${n.mercado}, ${curta(n.data)}`);
-    $('link').value = ''; revisar(n);
+    $('link').value = ''; g.prontas.push(n); guardar(); desenharFila(); revisar(n);
   } catch (e) { lendo(explicar(e)); }
 }
 /* Leitura em segundo plano: a pessoa fotografa o QR e guarda o celular.
@@ -588,12 +590,18 @@ function lerComReserva(texto) {
     pedir().then(r => { clearTimeout(t); ok(r); }, ruim);
   });
 }
+/* Só a Receita do Paraná atende o servidor do Google. SC e SP recusam consulta vinda de fora do Brasil,
+   então o próprio celular abre a nota, ou o cupom é lido pela foto. */
+const UF = {35:'São Paulo', 41:'Paraná', 42:'Santa Catarina', 43:'Rio Grande do Sul', 33:'Rio de Janeiro', 31:'Minas Gerais'};
+const ufDe = x => (String(x.chave).replace(/\D/g, '').match(/^\d{44}$/) ? String(x.chave).replace(/\D/g, '') : '41').slice(0, 2);
+const manual = x => ufDe(x) !== '41';
+const linkDe = x => { const m = String(x.texto).match(/https?:\/\/[a-z0-9.-]+\.gov\.br[^\s"'<>]*/i); return m ? m[0].replace(/^http:/i, 'https:') : ''; };
 let lendoAgora = false, relFila = 0;
 async function processarFila() {
   clearTimeout(relFila);
   if (lendoAgora || !g.k || !g.nome) return;
-  const x = g.lendo.find(x => x.prox <= Date.now());
-  if (!x) { if (g.lendo.length) relFila = setTimeout(processarFila, Math.max(1000, Math.min(...g.lendo.map(x => x.prox)) - Date.now())); return; }
+  const auto = g.lendo.filter(x => !manual(x)), x = auto.find(x => x.prox <= Date.now());
+  if (!x) { if (auto.length) relFila = setTimeout(processarFila, Math.max(1000, Math.min(...auto.map(x => x.prox)) - Date.now())); return; }
   lendoAgora = true; x.erro = ''; desenharFila();
   const tira = () => { g.lendo = g.lendo.filter(y => y !== x); };
   try {
@@ -614,14 +622,28 @@ async function processarFila() {
 const ESPERA = {SEM_SINAL:'Sem sinal. Leio quando voltar.', SEFAZ_FORA:'A Receita não respondeu. Tento de novo sozinho.', SEM_ITENS:'O mercado ainda não enviou esta nota. Tento de novo sozinho.'};
 function desenharFila() {
   $('fila').innerHTML = g.prontas.map((n, i) => `<button class="linha" data-pr="${i}"><span><b>${h(n.mercado)}</b><br><small>${curta(n.data)}, ${plural(n.itens.length, 'item', 'itens')}, falta conferir</small></span><span class="num">${brl(n.total)}</span></button>`).join('')
-    + g.lendo.map((x, i) => `<div class="linha"><span><b>${x.erro ? 'Nota na fila' : 'Lendo a nota na Receita'}</b><br><small>${x.erro ? ESPERA[x.erro] : 'Pode sair desta tela ou guardar o celular.'}</small></span><button class="x" data-tira="${i}" aria-label="Tirar da fila">×</button></div>`).join('');
+    + g.lendo.map((x, i) => manual(x) || x.n > 2 ? `<div class="passo"><div class="tit"><b>Nota de ${UF[ufDe(x)] || 'outro estado'}</b><button class="x" data-tira="${i}" aria-label="Tirar da fila">×</button></div>
+      <p>${manual(x) ? 'A Receita desse estado não atende o servidor do app. Escolha um jeito:' : 'A Receita não está respondendo. Continuo tentando, ou escolha outro jeito:'}</p>
+      <button class="b" data-foto="${i}">Fotografar o cupom</button>
+      ${linkDe(x) ? `<a class="b2" style="display:grid;place-items:center;margin-top:10px;color:inherit;text-decoration:none" href="${h(linkDe(x))}" target="_blank" rel="noopener noreferrer">1. Abrir a nota e copiar o texto</a><button class="b2" style="margin-top:10px" data-cola="${i}">2. Colar aqui</button><p class="f" style="margin:10px 0 0">Na página da nota, segure o dedo em uma palavra, toque em Selecionar tudo e em Copiar.</p>` : ''}</div>` : `<div class="linha"><span><b>${x.erro ? 'Nota na fila' : 'Lendo a nota na Receita'}</b><br><small>${x.erro ? ESPERA[x.erro] : 'Pode sair desta tela ou guardar o celular.'}</small></span><button class="x" data-tira="${i}" aria-label="Tirar da fila">×</button></div>`).join('');
   $('bolha').hidden = !g.prontas.length;
 }
 $('fila').onclick = e => {
   const a = e.target.closest('[data-pr]'), t = e.target.closest('[data-tira]');
   if (a) revisar(g.prontas[a.dataset.pr]);
   if (t) { g.lendo.splice(t.dataset.tira, 1); guardar(); desenharFila(); }
+  const f = e.target.closest('[data-foto]'), c = e.target.closest('[data-cola]');
+  if (f) { alvo = g.lendo[f.dataset.foto]; $('cupom').click(); }
+  if (c) colar(g.lendo[c.dataset.cola]);
 };
+let alvo = null;
+async function colar(x) {
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch (e) {}
+  if (/Qtde/i.test(t)) return lerEntrada({texto:t}, x);
+  folha('Colar a nota', `<p>${t ? 'O que está copiado não é o texto da nota.' : 'Cole abaixo o texto que você copiou.'} Ele precisa ter os itens, com "Qtde" e "Vl. Unit".</p><textarea id="t-n" rows="6" aria-label="Texto da nota" style="width:100%;font:inherit;color:inherit;background:var(--bloco);border:0;border-radius:8px;padding:12px"></textarea><button class="b" id="t-ok" style="margin-top:12px">Ler</button>`);
+  $('t-ok').onclick = () => { const v = $('t-n').value; F.close(); if (v.trim()) lerEntrada({texto:v}, x); };
+}
 addEventListener('online', () => { g.lendo.forEach(x => x.prox = 0); processarFila(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { g.lendo.forEach(x => x.prox = 0); processarFila(); } });
 $('colar').onsubmit = e => { e.preventDefault(); const t = $('link').value.trim(); if (t) /Qtde/i.test(t) ? lerEntrada({texto:t}) : enfileirar(t); };
@@ -668,6 +690,12 @@ $('camera').onclick = async () => {
     await new Promise(f => setTimeout(f, 180));
   }
 };
+const paraEnvio = img => tela(img, 0, 0, img.width, img.height, 2600).toDataURL('image/jpeg', .85).split(',')[1];
+async function lerCupom(fs, x) {
+  lendo('Preparando a foto');
+  try { const im = []; for (const f of fs.slice(0, 6)) im.push(paraEnvio(await createImageBitmap(f))); await lerEntrada({imagem:im[0], imagens:im, mime:'image/jpeg', chave: x ? x.chave : ''}, x); }
+  catch (e) { lendo(explicar(e)); }
+}
 async function lerArquivo(f) {
   if (!f) return;
   lendo('Procurando o QR code');
@@ -675,15 +703,15 @@ async function lerArquivo(f) {
     if (f.type === 'application/pdf') {
       if (f.size > 8e6) return lendo('Esse PDF é grande demais. Fotografe o QR code.');
       const b = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
-      return await lerEntrada({imagem:b, mime:f.type});
+      return await lerEntrada({imagem:b, imagens:[b], mime:f.type});
     }
     const img = await createImageBitmap(f), qr = await acharQR(img);
     if (qr) return enfileirar(qr);
-    lendo('Sem QR legível. Tentando ler a foto');
-    await lerEntrada({imagem: tela(img, 0, 0, img.width, img.height, 2600).toDataURL('image/jpeg', .85).split(',')[1], mime:'image/jpeg'});
+    await lerCupom([f]);
   } catch (e) { lendo(explicar(e)); }
 }
-for (const id of ['foto', 'arquivo']) $(id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; lerArquivo(f); };
+for (const id of ['foto', 'arquivo']) $(id).onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length > 1) lerCupom(fs.filter(f => /^image/.test(f.type))); else lerArquivo(fs[0]); };
+$('cupom').onchange = e => { const fs = [...e.target.files], x = alvo; alvo = null; e.target.value = ''; if (fs.length) lerCupom(fs, x); };
 
 const FORMAS = ['Crédito', 'Débito', 'Pix', 'Vale-alimentação', 'Vale-refeição', 'Dinheiro', 'Outros'];
 function revisar(n) {
