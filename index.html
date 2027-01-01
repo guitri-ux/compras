@@ -125,6 +125,7 @@ li.ok .nome{color:var(--fraco);text-decoration:line-through;font-weight:400}li.o
     </div>
     <form id="colar" style="display:flex;gap:8px;margin-top:14px"><input id="link" autocomplete="off" placeholder="Ou cole o link ou a chave de acesso" aria-label="Link ou chave da nota"><button class="b" style="width:auto">Ler</button></form>
     <p id="lendo" class="aviso" role="status" hidden></p>
+    <button id="denovo" class="b2" style="margin-top:10px" hidden>Tentar de novo com a mesma foto</button>
     <div id="fila"></div>
     <h2 id="h-notas">Notas guardadas</h2><div id="notas"></div>
   </div>
@@ -252,7 +253,7 @@ const ERROS = {
   OUTRO_ESTADO: 'Pela chave, só leio notas do Paraná. Para outros estados, leia o QR code ou fotografe o cupom.',
   LINK_ESTRANHO: 'Esse link não é de um site do governo (.gov.br).',
   SEM_QR: 'Não achei QR code nessa foto, e a leitura do cupom pela foto ainda não está ligada. Ela precisa de uma chave do Gemini, colada uma vez na planilha.',
-  GEMINI_FALHOU: 'O Gemini não conseguiu ler agora. Tente de novo em um minuto, com o cupom esticado e boa luz.',
+  GEMINI_FALHOU: 'O Gemini está sobrecarregado agora. Espere um minuto e tente de novo.',
 };
 const explicar = e => { const c = Object.keys(ERROS).find(k => String(e && e.message).includes(k)); return c ? ERROS[c] : 'Algo deu errado: ' + (e && e.message || e); };
 
@@ -559,7 +560,7 @@ function entrar(errado) {
 }
 
 /* ----- nota ----- */
-const lendo = t => { $('lendo').hidden = !t; $('lendo').textContent = t || ''; };
+const lendo = t => { $('lendo').hidden = !t; $('lendo').textContent = t || ''; $('denovo').hidden = true; };
 async function lerEntrada(ent, x) {
   lendo(ent.imagens ? 'Lendo o cupom pela foto. Leva alguns segundos' : 'Lendo a nota');
   try {
@@ -568,7 +569,10 @@ async function lerEntrada(ent, x) {
     if (x) { g.lendo = g.lendo.filter(y => y !== x); if (!n.repetida && String(x.chave).replace(/\D/g, '').length === 44) n.chave = String(x.chave).replace(/\D/g, ''); guardar(); desenharFila(); }
     if (n.repetida) return brinde(`Essa nota já está guardada: ${n.mercado}, ${curta(n.data)}`);
     $('link').value = ''; g.prontas.push(n); guardar(); desenharFila(); revisar(n);
-  } catch (e) { lendo(explicar(e)); }
+  } catch (e) {
+    lendo(ent.imagens && /SEM_ITENS/.test(e && e.message) ? 'Não consegui ler os itens nessa foto. Tire outra com o cupom esticado e boa luz. Se ele for comprido, mande até 6 fotos.' : explicar(e));
+    if (ent.imagens && /GEMINI_FALHOU|SEM_SINAL/.test(e && e.message)) { $('denovo').hidden = false; $('denovo').onclick = () => lerEntrada(ent, x); }
+  }
 }
 /* Leitura em segundo plano: a pessoa fotografa o QR e guarda o celular.
    Sem sinal ou com a Receita fora, a nota fica na fila e o app tenta de novo sozinho. */

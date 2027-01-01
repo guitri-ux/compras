@@ -1,5 +1,5 @@
 // Abre na hora com a cópia guardada e busca a versão nova por trás, para a próxima abertura.
-const CACHE = 'compras-3';
+const CACHE = 'compras-4';
 const TELA = ['./', 'manifest.webmanifest', 'jsQR.js', 'lele-192.png', 'fontes/barlow-400.woff2', 'fontes/barlow-500.woff2', 'fontes/barlow-600.woff2', 'fontes/barlow-condensed-700.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(TELA)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
